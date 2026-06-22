@@ -185,19 +185,11 @@ button {
   background: #050607;
 }
 
-.camera-preview-video,
-.camera-preview-overlay {
+.camera-preview-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-}
-
-.camera-preview-video {
-  object-fit: contain;
-}
-
-.camera-preview-overlay {
   pointer-events: none;
 }
 

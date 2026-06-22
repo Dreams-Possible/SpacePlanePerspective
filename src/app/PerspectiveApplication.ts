@@ -53,7 +53,9 @@ export class PerspectiveApplication {
     );
 
     this.telemetry = new TelemetryPanel(this.root, {
-      resetViewpoint: () => this.resetViewpoint(),
+      resetViewpoint: () => {
+        void this.resetViewpoint();
+      },
       setViewpointProvider: (kind) => {
         void this.useViewpointProvider(kind);
       },
@@ -66,6 +68,8 @@ export class PerspectiveApplication {
       this.cameraProvider.subscribeRuntimeFailure((error) => {
         void this.handleCameraRuntimeFailure(error);
       });
+
+    window.addEventListener("keydown", this.handleKeyDown);
   }
 
   async start(): Promise<void> {
@@ -79,6 +83,7 @@ export class PerspectiveApplication {
     cancelAnimationFrame(this.frameHandle);
     this.unsubscribeViewpoint?.();
     this.unsubscribeCameraRuntimeFailure();
+    window.removeEventListener("keydown", this.handleKeyDown);
     this.activeProvider.stop();
     this.virtual3DScene.dispose();
   }
@@ -130,14 +135,11 @@ export class PerspectiveApplication {
     return this.noneProvider;
   }
 
-  private resetViewpoint(): void {
-    if (this.activeProviderKind === "mouse") {
-      this.mouseProvider.reset();
-    }
-
-    if (this.activeProviderKind === "camera") {
-      this.cameraProvider.reset();
-    }
+  private async resetViewpoint(): Promise<void> {
+    // 全局复位回到空输入源，确保鼠标监听、摄像头流和预览面板都会走 provider 切换清理路径。
+    this.cameraProvider.setPreviewEnabled(false);
+    this.telemetry.setCameraPreviewEnabled(false);
+    await this.useViewpointProvider("none");
   }
 
   private async handleCameraRuntimeFailure(error: Error): Promise<void> {
@@ -158,4 +160,27 @@ export class PerspectiveApplication {
     this.telemetry.update(this.activeViewpoint);
     this.frameHandle = requestAnimationFrame(this.loop);
   };
+
+  private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    if (event.code !== "KeyR" || event.repeat || isEditableTarget(event.target)) {
+      return;
+    }
+
+    event.preventDefault();
+    void this.resetViewpoint();
+  };
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+
+  const tagName = target.tagName.toLowerCase();
+  return (
+    target.isContentEditable ||
+    tagName === "input" ||
+    tagName === "select" ||
+    tagName === "textarea"
+  );
 }

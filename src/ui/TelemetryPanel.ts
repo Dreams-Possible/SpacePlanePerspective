@@ -101,6 +101,10 @@ export class TelemetryPanel {
     this.setValue(this.providerStatusValue, status);
   }
 
+  setCameraPreviewEnabled(enabled: boolean): void {
+    this.previewToggle.checked = enabled;
+  }
+
   private createValue(label: string): HTMLElement {
     const row = document.createElement("div");
     row.className = "readout";

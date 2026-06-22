@@ -37,10 +37,10 @@ export class CameraViewpointProvider implements ViewpointProvider {
   // 对外仍然只表现为 ViewpointProvider；MediaPipe、视频流和关键点都封装在对象内部。
   private readonly emitter = new ViewpointEmitter();
   private readonly options: CameraViewpointProviderOptions;
-  // video 不挂到页面上，只作为摄像头帧输入给 MediaPipe。
+  // video 不挂到页面上，只作为摄像头帧输入给 MediaPipe；预览画面由 canvas 统一绘制。
   private readonly video = document.createElement("video");
-  private readonly overlayCanvas = document.createElement("canvas");
-  private readonly overlayContext: CanvasRenderingContext2D;
+  private readonly previewCanvas = document.createElement("canvas");
+  private readonly previewContext: CanvasRenderingContext2D;
   private stream: MediaStream | undefined;
   private frameHandle = 0;
   private active = false;
@@ -65,14 +65,13 @@ export class CameraViewpointProvider implements ViewpointProvider {
 
     this.video.muted = true;
     this.video.playsInline = true;
-    this.video.className = "camera-preview-video";
-    this.overlayCanvas.className = "camera-preview-overlay";
+    this.previewCanvas.className = "camera-preview-canvas";
 
-    const context = this.overlayCanvas.getContext("2d");
+    const context = this.previewCanvas.getContext("2d");
     if (!context) {
-      throw new Error("Camera preview overlay cannot create 2D context.");
+      throw new Error("Camera preview canvas cannot create 2D context.");
     }
-    this.overlayContext = context;
+    this.previewContext = context;
   }
 
   async start(): Promise<void> {
@@ -327,7 +326,7 @@ export class CameraViewpointProvider implements ViewpointProvider {
 
     const stage = document.createElement("div");
     stage.className = "camera-preview-stage";
-    stage.append(this.video, this.overlayCanvas);
+    stage.append(this.previewCanvas);
 
     root.append(title, stage);
     document.body.append(root);
@@ -351,17 +350,19 @@ export class CameraViewpointProvider implements ViewpointProvider {
     const width = this.video.videoWidth || this.options.cameraWidth;
     const height = this.video.videoHeight || this.options.cameraHeight;
     this.previewRoot.style.setProperty("--camera-aspect", `${width} / ${height}`);
-    if (this.overlayCanvas.width !== width || this.overlayCanvas.height !== height) {
-      this.overlayCanvas.width = width;
-      this.overlayCanvas.height = height;
+    if (this.previewCanvas.width !== width || this.previewCanvas.height !== height) {
+      this.previewCanvas.width = width;
+      this.previewCanvas.height = height;
     }
 
     this.clearPreview();
+    this.previewContext.drawImage(this.video, 0, 0, width, height);
+
     if (!landmarks) {
       return;
     }
 
-    this.overlayContext.lineWidth = 2;
+    this.previewContext.lineWidth = 2;
     this.drawPreviewConnections(
       landmarks,
       FaceLandmarker.FACE_LANDMARKS_FACE_OVAL,
@@ -384,7 +385,7 @@ export class CameraViewpointProvider implements ViewpointProvider {
       "#ffcf66",
     );
 
-    this.overlayContext.fillStyle = "#ffcf66";
+    this.previewContext.fillStyle = "#ffcf66";
     for (const index of eyeLandmarkIndexes) {
       const point = landmarks[index];
       if (point) {
@@ -393,25 +394,25 @@ export class CameraViewpointProvider implements ViewpointProvider {
     }
 
     if (eyeCenter) {
-      this.overlayContext.fillStyle = "#f26d6d";
+      this.previewContext.fillStyle = "#f26d6d";
       this.drawPreviewPoint(eyeCenter.x * width, eyeCenter.y * height, 6);
       this.drawPreviewLabel(width, height);
     }
   }
 
   private clearPreview(): void {
-    this.overlayContext.clearRect(
+    this.previewContext.clearRect(
       0,
       0,
-      this.overlayCanvas.width,
-      this.overlayCanvas.height,
+      this.previewCanvas.width,
+      this.previewCanvas.height,
     );
   }
 
   private drawPreviewPoint(x: number, y: number, radius: number): void {
-    this.overlayContext.beginPath();
-    this.overlayContext.arc(x, y, radius, 0, Math.PI * 2);
-    this.overlayContext.fill();
+    this.previewContext.beginPath();
+    this.previewContext.arc(x, y, radius, 0, Math.PI * 2);
+    this.previewContext.fill();
   }
 
   private drawPreviewConnections(
@@ -421,8 +422,8 @@ export class CameraViewpointProvider implements ViewpointProvider {
     height: number,
     color: string,
   ): void {
-    this.overlayContext.strokeStyle = color;
-    this.overlayContext.beginPath();
+    this.previewContext.strokeStyle = color;
+    this.previewContext.beginPath();
 
     for (const connection of connections) {
       const start = landmarks[connection.start];
@@ -431,20 +432,20 @@ export class CameraViewpointProvider implements ViewpointProvider {
         continue;
       }
 
-      this.overlayContext.moveTo(start.x * width, start.y * height);
-      this.overlayContext.lineTo(end.x * width, end.y * height);
+      this.previewContext.moveTo(start.x * width, start.y * height);
+      this.previewContext.lineTo(end.x * width, end.y * height);
     }
 
-    this.overlayContext.stroke();
+    this.previewContext.stroke();
   }
 
   private drawPreviewLabel(width: number, height: number): void {
     const text = `Viewpoint ${this.latest.position.x.toFixed(3)}, ${this.latest.position.y.toFixed(3)}, ${this.latest.position.z.toFixed(3)} m`;
-    this.overlayContext.font = `${Math.max(12, Math.round(width / 34))}px Segoe UI`;
-    this.overlayContext.fillStyle = "rgba(5, 6, 7, 0.72)";
-    this.overlayContext.fillRect(8, height - 30, Math.min(width - 16, 300), 22);
-    this.overlayContext.fillStyle = "#eef7f4";
-    this.overlayContext.fillText(text, 14, height - 14);
+    this.previewContext.font = `${Math.max(12, Math.round(width / 34))}px Segoe UI`;
+    this.previewContext.fillStyle = "rgba(5, 6, 7, 0.72)";
+    this.previewContext.fillRect(8, height - 30, Math.min(width - 16, 300), 22);
+    this.previewContext.fillStyle = "#eef7f4";
+    this.previewContext.fillText(text, 14, height - 14);
   }
 
   private getEyeCenter(
