@@ -6,7 +6,8 @@ param(
 $ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$docsDir = Join-Path $projectRoot "docs"
+$docsRoot = Join-Path $projectRoot "docs"
+$docsDir = Join-Path $docsRoot "迭代记录"
 
 if (-not (Test-Path -LiteralPath $docsDir)) {
   New-Item -ItemType Directory -Path $docsDir | Out-Null
@@ -41,6 +42,10 @@ $content = @"
 
 待填写。
 
+## 背景
+
+待填写。
+
 ## 内容
 
 待填写。
@@ -53,4 +58,3 @@ $content = @"
 
 Set-Content -LiteralPath $filePath -Value $content -Encoding UTF8
 Write-Output $filePath
-
