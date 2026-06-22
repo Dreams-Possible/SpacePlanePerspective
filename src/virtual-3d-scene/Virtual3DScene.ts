@@ -15,23 +15,20 @@ import {
   PerspectiveCamera,
   PlaneGeometry,
   Scene,
-  Vector3,
   WebGLRenderer,
 } from "three";
-import type { ProjectionFrame } from "../projection/OffAxisProjectionSolver";
-import type { ScreenWindow } from "../projection/ScreenWindow";
+import type { RenderView, Screen2DConfig } from "../screen-2d/Screen2D";
 
-export class SceneRenderer {
+export class Virtual3DScene {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
   private readonly camera: PerspectiveCamera;
   private readonly animatedObjects: Mesh[] = [];
   private readonly content = new Group();
-  private frameHandle = 0;
 
   constructor(
     private readonly host: HTMLElement,
-    private readonly screen: ScreenWindow,
+    private readonly screen: Screen2DConfig,
   ) {
     this.renderer = new WebGLRenderer({ antialias: true, alpha: false });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -55,19 +52,26 @@ export class SceneRenderer {
 
   dispose(): void {
     window.removeEventListener("resize", this.resize);
-    cancelAnimationFrame(this.frameHandle);
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
 
-  applyProjection(frame: ProjectionFrame): void {
-    this.camera.position.copy(frame.cameraPosition);
-    this.camera.rotation.set(0, 0, 0);
-    this.camera.projectionMatrix.copy(frame.projectionMatrix);
-    this.camera.projectionMatrixInverse.copy(frame.projectionMatrix).invert();
+  render(renderView: RenderView, timeMs: number): void {
+    this.applyRenderView(renderView);
+    this.animate(timeMs);
+    this.renderer.render(this.scene, this.camera);
   }
 
-  render(timeMs: number): void {
+  private applyRenderView(renderView: RenderView): void {
+    this.camera.position.copy(renderView.cameraPosition);
+    this.camera.rotation.set(0, 0, 0);
+    this.camera.projectionMatrix.copy(renderView.projectionMatrix4x4);
+    this.camera.projectionMatrixInverse
+      .copy(renderView.projectionMatrix4x4)
+      .invert();
+  }
+
+  private animate(timeMs: number): void {
     const t = timeMs * 0.001;
     this.content.rotation.z = Math.sin(t * 0.18) * 0.015;
 
@@ -76,8 +80,6 @@ export class SceneRenderer {
       object.rotation.x = t * (0.24 + index * 0.015);
       object.rotation.y = t * (0.36 + index * 0.02);
     }
-
-    this.renderer.render(this.scene, this.camera);
   }
 
   private buildScene(): void {

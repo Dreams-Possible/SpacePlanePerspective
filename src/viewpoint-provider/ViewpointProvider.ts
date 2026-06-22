@@ -1,15 +1,10 @@
-import type {
-  TrackingCapabilities,
-  ViewpointListener,
-  ViewpointSample,
-} from "../types/viewpoint";
+import type { Viewpoint, ViewpointListener } from "../domain/viewpoint";
 
 export interface ViewpointProvider {
   start(): Promise<void>;
   stop(): void;
-  getLatest(): ViewpointSample;
+  getLatest(): Viewpoint;
   subscribe(listener: ViewpointListener): () => void;
-  getCapabilities(): TrackingCapabilities;
 }
 
 export class ViewpointEmitter {
@@ -22,9 +17,9 @@ export class ViewpointEmitter {
     };
   }
 
-  emit(sample: ViewpointSample): void {
+  emit(viewpoint: Viewpoint): void {
     for (const listener of this.listeners) {
-      listener(sample);
+      listener(viewpoint);
     }
   }
 }

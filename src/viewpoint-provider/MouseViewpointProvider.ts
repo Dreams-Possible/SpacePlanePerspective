@@ -1,8 +1,4 @@
-import type {
-  TrackingCapabilities,
-  ViewpointListener,
-  ViewpointSample,
-} from "../types/viewpoint";
+import type { Viewpoint, ViewpointListener } from "../domain/viewpoint";
 import { ViewpointEmitter, type ViewpointProvider } from "./ViewpointProvider";
 
 export interface MouseViewpointProviderOptions {
@@ -26,8 +22,7 @@ const defaultOptions: MouseViewpointProviderOptions = {
 export class MouseViewpointProvider implements ViewpointProvider {
   private readonly emitter = new ViewpointEmitter();
   private readonly options: MouseViewpointProviderOptions;
-  private latest: ViewpointSample;
-  private sampleId = 0;
+  private latest: Viewpoint;
   private active = false;
   private pointerX = 0;
   private pointerY = 0;
@@ -39,7 +34,7 @@ export class MouseViewpointProvider implements ViewpointProvider {
   ) {
     this.options = { ...defaultOptions, ...options };
     this.distanceMeters = this.options.initialDistanceMeters;
-    this.latest = this.createSample("initializing");
+    this.latest = this.createViewpoint();
   }
 
   async start(): Promise<void> {
@@ -51,8 +46,7 @@ export class MouseViewpointProvider implements ViewpointProvider {
     this.target.addEventListener("pointermove", this.handlePointerMove);
     this.target.addEventListener("wheel", this.handleWheel, { passive: false });
     window.addEventListener("resize", this.handleResize);
-    this.latest = this.createSample("tracking");
-    this.emitter.emit(this.latest);
+    this.publish();
   }
 
   stop(): void {
@@ -66,22 +60,12 @@ export class MouseViewpointProvider implements ViewpointProvider {
     window.removeEventListener("resize", this.handleResize);
   }
 
-  getLatest(): ViewpointSample {
+  getLatest(): Viewpoint {
     return this.latest;
   }
 
   subscribe(listener: ViewpointListener): () => void {
     return this.emitter.subscribe(listener);
-  }
-
-  getCapabilities(): TrackingCapabilities {
-    return {
-      supportsCenterEye: true,
-      supportsEyePair: false,
-      supportsAbsoluteScale: false,
-      requiresPermission: false,
-      recommendedUpdateHz: 60,
-    };
   }
 
   reset(): void {
@@ -116,37 +100,19 @@ export class MouseViewpointProvider implements ViewpointProvider {
   };
 
   private publish(): void {
-    if (!this.active) {
-      return;
-    }
+    this.latest = this.createViewpoint();
 
-    this.latest = this.createSample("tracking");
-    this.emitter.emit(this.latest);
+    if (this.active) {
+      this.emitter.emit(this.latest);
+    }
   }
 
-  private createSample(status: ViewpointSample["status"]): ViewpointSample {
-    const x =
-      this.pointerX * this.options.horizontalRangeMeters;
-    const y =
-      this.pointerY * this.options.verticalRangeMeters;
-
+  private createViewpoint(): Viewpoint {
     return {
-      sampleId: ++this.sampleId,
-      timestampMs: performance.now(),
-      source: "mouse-simulator",
-      status,
-      centerEye: {
-        position: {
-          x,
-          y,
-          z: this.distanceMeters,
-        },
-        confidence: 1,
-      },
-      metadata: {
-        normalizedPointerX: this.pointerX,
-        normalizedPointerY: this.pointerY,
-        simulatedDistanceMeters: this.distanceMeters,
+      position: {
+        x: this.pointerX * this.options.horizontalRangeMeters,
+        y: this.pointerY * this.options.verticalRangeMeters,
+        z: this.distanceMeters,
       },
     };
   }

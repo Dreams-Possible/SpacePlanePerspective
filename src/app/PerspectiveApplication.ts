@@ -1,19 +1,16 @@
-import { OffAxisProjectionSolver } from "../projection/OffAxisProjectionSolver";
-import { defaultScreenWindow } from "../projection/ScreenWindow";
-import { SceneRenderer } from "../scene/SceneRenderer";
-import { CameraEyeTrackerProvider } from "../tracking/CameraEyeTrackerProvider";
-import { MouseViewpointProvider } from "../tracking/MouseViewpointProvider";
+import { type Viewpoint } from "../domain/viewpoint";
+import { Screen2D, defaultScreen2DConfig } from "../screen-2d/Screen2D";
+import { MouseViewpointProvider } from "../viewpoint-provider/MouseViewpointProvider";
+import { Virtual3DScene } from "../virtual-3d-scene/Virtual3DScene";
 import { TelemetryPanel } from "../ui/TelemetryPanel";
-import type { ViewpointSample } from "../types/viewpoint";
 
 export class PerspectiveApplication {
   private readonly sceneHost: HTMLElement;
-  private readonly renderer: SceneRenderer;
-  private readonly projection = new OffAxisProjectionSolver();
-  private readonly mouseProvider: MouseViewpointProvider;
-  private readonly cameraProvider = new CameraEyeTrackerProvider();
+  private readonly viewpointProvider: MouseViewpointProvider;
+  private readonly screen2D = new Screen2D(defaultScreen2DConfig);
+  private readonly virtual3DScene: Virtual3DScene;
   private readonly telemetry: TelemetryPanel;
-  private activeSample: ViewpointSample;
+  private activeViewpoint: Viewpoint;
   private frameHandle = 0;
 
   constructor(private readonly root: HTMLElement) {
@@ -24,42 +21,38 @@ export class PerspectiveApplication {
     this.sceneHost.setAttribute("aria-label", "Perspective scene");
     this.root.append(this.sceneHost);
 
-    this.mouseProvider = new MouseViewpointProvider(this.sceneHost);
-    this.activeSample = this.mouseProvider.getLatest();
+    this.viewpointProvider = new MouseViewpointProvider(this.sceneHost);
+    this.activeViewpoint = this.viewpointProvider.getLatest();
 
-    this.renderer = new SceneRenderer(this.sceneHost, defaultScreenWindow);
+    this.virtual3DScene = new Virtual3DScene(
+      this.sceneHost,
+      this.screen2D.getConfig(),
+    );
     this.telemetry = new TelemetryPanel(this.root, {
-      resetViewpoint: () => this.mouseProvider.reset(),
+      resetViewpoint: () => this.viewpointProvider.reset(),
     });
   }
 
   async start(): Promise<void> {
-    this.mouseProvider.subscribe((sample) => {
-      this.activeSample = sample;
+    this.viewpointProvider.subscribe((viewpoint) => {
+      this.activeViewpoint = viewpoint;
     });
 
-    await this.cameraProvider.start();
-    await this.mouseProvider.start();
+    await this.viewpointProvider.start();
     this.loop(0);
   }
 
   stop(): void {
     cancelAnimationFrame(this.frameHandle);
-    this.mouseProvider.stop();
-    this.cameraProvider.stop();
-    this.renderer.dispose();
+    this.viewpointProvider.stop();
+    this.virtual3DScene.dispose();
   }
 
   private readonly loop = (timeMs: number): void => {
-    const frame = this.projection.solve({
-      screen: defaultScreenWindow,
-      viewpoint: this.activeSample,
-    });
+    const renderView = this.screen2D.createRenderView(this.activeViewpoint);
 
-    this.renderer.applyProjection(frame);
-    this.renderer.render(timeMs);
-    this.telemetry.update(this.activeSample, frame);
+    this.virtual3DScene.render(renderView, timeMs);
+    this.telemetry.update(this.activeViewpoint);
     this.frameHandle = requestAnimationFrame(this.loop);
   };
 }
-
