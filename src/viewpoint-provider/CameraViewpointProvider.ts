@@ -29,6 +29,7 @@ const defaultOptions: CameraViewpointProviderOptions = {
 };
 
 const eyeLandmarkIndexes = [33, 133, 263, 362] as const;
+const defaultCalibrationCenter = { x: 0.5, y: 0.5 };
 
 export type CameraRuntimeFailureListener = (error: Error) => void;
 
@@ -51,6 +52,8 @@ export class CameraViewpointProvider implements ViewpointProvider {
   private initializing: Promise<void> | undefined;
   private faceLandmarker: FaceLandmarker | undefined;
   private lastDetectionMs = 0;
+  private latestEyeCenter: { x: number; y: number } | undefined;
+  private calibrationCenter = { ...defaultCalibrationCenter };
   // 没检测到人脸时保持上一帧视点，避免画面突然跳回中心。
   private latest: Viewpoint;
 
@@ -130,6 +133,17 @@ export class CameraViewpointProvider implements ViewpointProvider {
   setPreviewEnabled(enabled: boolean): void {
     this.previewEnabled = enabled;
     this.syncPreviewVisibility();
+  }
+
+  reset(): void {
+    this.calibrationCenter = this.latestEyeCenter
+      ? { ...this.latestEyeCenter }
+      : { ...defaultCalibrationCenter };
+
+    if (this.latestEyeCenter) {
+      this.latest = this.createViewpoint(this.latestEyeCenter);
+      this.emitter.emit(this.latest);
+    }
   }
 
   private ensureCameraApiAvailable(): void {
@@ -230,13 +244,15 @@ export class CameraViewpointProvider implements ViewpointProvider {
     const face = result.faceLandmarks[0];
     // 当前只取双眼附近关键点的中心作为观察者 XY，不把非核心的置信度等信息暴露到 Viewpoint。
     const eyeCenter = face ? this.getEyeCenter(face) : undefined;
-    this.drawPreview(face, eyeCenter);
 
     if (!eyeCenter) {
+      this.drawPreview(face, undefined);
       return;
     }
 
+    this.latestEyeCenter = eyeCenter;
     this.latest = this.createViewpoint(eyeCenter);
+    this.drawPreview(face, eyeCenter);
     this.emitter.emit(this.latest);
   }
 
@@ -334,6 +350,7 @@ export class CameraViewpointProvider implements ViewpointProvider {
 
     const width = this.video.videoWidth || this.options.cameraWidth;
     const height = this.video.videoHeight || this.options.cameraHeight;
+    this.previewRoot.style.setProperty("--camera-aspect", `${width} / ${height}`);
     if (this.overlayCanvas.width !== width || this.overlayCanvas.height !== height) {
       this.overlayCanvas.width = width;
       this.overlayCanvas.height = height;
@@ -344,17 +361,28 @@ export class CameraViewpointProvider implements ViewpointProvider {
       return;
     }
 
-    const faceBounds = this.getFaceBounds(landmarks);
-    if (faceBounds) {
-      this.overlayContext.strokeStyle = "#58d6b2";
-      this.overlayContext.lineWidth = 3;
-      this.overlayContext.strokeRect(
-        faceBounds.x * width,
-        faceBounds.y * height,
-        faceBounds.width * width,
-        faceBounds.height * height,
-      );
-    }
+    this.overlayContext.lineWidth = 2;
+    this.drawPreviewConnections(
+      landmarks,
+      FaceLandmarker.FACE_LANDMARKS_FACE_OVAL,
+      width,
+      height,
+      "#58d6b2",
+    );
+    this.drawPreviewConnections(
+      landmarks,
+      FaceLandmarker.FACE_LANDMARKS_LEFT_EYE,
+      width,
+      height,
+      "#ffcf66",
+    );
+    this.drawPreviewConnections(
+      landmarks,
+      FaceLandmarker.FACE_LANDMARKS_RIGHT_EYE,
+      width,
+      height,
+      "#ffcf66",
+    );
 
     this.overlayContext.fillStyle = "#ffcf66";
     for (const index of eyeLandmarkIndexes) {
@@ -367,6 +395,7 @@ export class CameraViewpointProvider implements ViewpointProvider {
     if (eyeCenter) {
       this.overlayContext.fillStyle = "#f26d6d";
       this.drawPreviewPoint(eyeCenter.x * width, eyeCenter.y * height, 6);
+      this.drawPreviewLabel(width, height);
     }
   }
 
@@ -385,31 +414,37 @@ export class CameraViewpointProvider implements ViewpointProvider {
     this.overlayContext.fill();
   }
 
-  private getFaceBounds(
+  private drawPreviewConnections(
     landmarks: NormalizedLandmark[],
-  ): { x: number; y: number; width: number; height: number } | undefined {
-    if (landmarks.length === 0) {
-      return undefined;
+    connections: Array<{ start: number; end: number }>,
+    width: number,
+    height: number,
+    color: string,
+  ): void {
+    this.overlayContext.strokeStyle = color;
+    this.overlayContext.beginPath();
+
+    for (const connection of connections) {
+      const start = landmarks[connection.start];
+      const end = landmarks[connection.end];
+      if (!start || !end) {
+        continue;
+      }
+
+      this.overlayContext.moveTo(start.x * width, start.y * height);
+      this.overlayContext.lineTo(end.x * width, end.y * height);
     }
 
-    let minX = 1;
-    let minY = 1;
-    let maxX = 0;
-    let maxY = 0;
+    this.overlayContext.stroke();
+  }
 
-    for (const landmark of landmarks) {
-      minX = Math.min(minX, landmark.x);
-      minY = Math.min(minY, landmark.y);
-      maxX = Math.max(maxX, landmark.x);
-      maxY = Math.max(maxY, landmark.y);
-    }
-
-    return {
-      x: minX,
-      y: minY,
-      width: Math.max(0, maxX - minX),
-      height: Math.max(0, maxY - minY),
-    };
+  private drawPreviewLabel(width: number, height: number): void {
+    const text = `Viewpoint ${this.latest.position.x.toFixed(3)}, ${this.latest.position.y.toFixed(3)}, ${this.latest.position.z.toFixed(3)} m`;
+    this.overlayContext.font = `${Math.max(12, Math.round(width / 34))}px Segoe UI`;
+    this.overlayContext.fillStyle = "rgba(5, 6, 7, 0.72)";
+    this.overlayContext.fillRect(8, height - 30, Math.min(width - 16, 300), 22);
+    this.overlayContext.fillStyle = "#eef7f4";
+    this.overlayContext.fillText(text, 14, height - 14);
   }
 
   private getEyeCenter(
@@ -441,8 +476,8 @@ export class CameraViewpointProvider implements ViewpointProvider {
 
   private createViewpoint(center: { x: number; y: number }): Viewpoint {
     // MediaPipe 坐标是归一化图像坐标，左上角为 0。这里转换为以屏幕中心为 0 的米制偏移。
-    const normalizedX = center.x * 2 - 1;
-    const normalizedY = center.y * 2 - 1;
+    const normalizedX = (center.x - this.calibrationCenter.x) * 2;
+    const normalizedY = (center.y - this.calibrationCenter.y) * 2;
 
     return {
       position: {

@@ -131,9 +131,12 @@ export class PerspectiveApplication {
   }
 
   private resetViewpoint(): void {
-    // 重置只对鼠标模拟有意义。摄像头视点来自实时画面，不能手动归零。
     if (this.activeProviderKind === "mouse") {
       this.mouseProvider.reset();
+    }
+
+    if (this.activeProviderKind === "camera") {
+      this.cameraProvider.reset();
     }
   }
 

@@ -179,7 +179,7 @@ button {
 
 .camera-preview-stage {
   position: relative;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: var(--camera-aspect, 4 / 3);
   overflow: hidden;
   border-radius: 4px;
   background: #050607;
@@ -194,7 +194,7 @@ button {
 }
 
 .camera-preview-video {
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .camera-preview-overlay {
