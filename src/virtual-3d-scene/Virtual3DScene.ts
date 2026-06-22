@@ -13,7 +13,6 @@ import {
   Mesh,
   MeshStandardMaterial,
   PerspectiveCamera,
-  PlaneGeometry,
   Scene,
   WebGLRenderer,
 } from "three";
@@ -23,7 +22,6 @@ export class Virtual3DScene {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
   private readonly camera: PerspectiveCamera;
-  private readonly animatedObjects: Mesh[] = [];
   private readonly content = new Group();
 
   constructor(
@@ -56,9 +54,8 @@ export class Virtual3DScene {
     this.renderer.domElement.remove();
   }
 
-  render(renderView: RenderView, timeMs: number): void {
+  render(renderView: RenderView, _timeMs: number): void {
     this.applyRenderView(renderView);
-    this.animate(timeMs);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -71,19 +68,8 @@ export class Virtual3DScene {
       .invert();
   }
 
-  private animate(timeMs: number): void {
-    const t = timeMs * 0.001;
-    this.content.rotation.z = Math.sin(t * 0.18) * 0.015;
-
-    for (let index = 0; index < this.animatedObjects.length; index += 1) {
-      const object = this.animatedObjects[index];
-      object.rotation.x = t * (0.24 + index * 0.015);
-      object.rotation.y = t * (0.36 + index * 0.02);
-    }
-  }
-
   private buildScene(): void {
-    this.scene.add(new AmbientLight("#d6eef6", 1.4));
+    this.scene.add(new AmbientLight("#d6eef6", 1.8));
 
     const keyLight = new DirectionalLight("#f6f1d5", 3.2);
     keyLight.position.set(0.8, 1.4, 1.2);
@@ -96,7 +82,6 @@ export class Virtual3DScene {
     this.addScreenFrame();
     this.addDepthGrid();
     this.addTestObjects();
-    this.addBackPlane();
   }
 
   private addScreenFrame(): void {
@@ -136,58 +121,57 @@ export class Virtual3DScene {
   }
 
   private addDepthGrid(): void {
-    const grid = new GridHelper(4, 32, "#2bc7a7", "#26343b");
-    grid.position.set(0, -0.22, -2);
+    const grid = new GridHelper(2.4, 12, "#58d6b2", "#24343a");
+    grid.position.set(0, -0.24, -1.6);
     this.content.add(grid);
   }
 
   private addTestObjects(): void {
-    const palette = ["#ffcf66", "#58d6b2", "#f26d6d", "#7aa7ff", "#f3f0e6"];
+    const palette = ["#ffcf66", "#58d6b2", "#f26d6d", "#7aa7ff"];
     const geometry = new BoxGeometry(0.12, 0.12, 0.12);
+    const edgeGeometry = new EdgesGeometry(geometry);
+    const edgeMaterial = new LineBasicMaterial({ color: "#050607" });
+    const columns = [-0.24, 0, 0.24];
+    const rows = [-0.12, 0.12];
+    const depths = [-0.7, -1.15, -1.6, -2.05];
+    let index = 0;
 
-    const positions = [
-      [-0.22, -0.08, -0.58],
-      [0.16, 0.1, -0.82],
-      [0.02, -0.02, -1.12],
-      [-0.28, 0.12, -1.46],
-      [0.26, -0.1, -1.82],
-      [-0.04, 0.18, -2.22],
-    ];
-
-    for (let index = 0; index < positions.length; index += 1) {
-      const material = new MeshStandardMaterial({
-        color: palette[index % palette.length],
-        roughness: 0.42,
-        metalness: 0.08,
-      });
-      const cube = new Mesh(geometry, material);
-      const [x, y, z] = positions[index];
-      cube.position.set(x, y, z);
-      cube.scale.setScalar(1 + index * 0.08);
-      this.animatedObjects.push(cube);
-      this.content.add(cube);
-
-      const edge = new LineSegments(
-        new EdgesGeometry(geometry),
-        new LineBasicMaterial({ color: "#101418" }),
-      );
-      edge.position.copy(cube.position);
-      edge.scale.copy(cube.scale);
-      this.content.add(edge);
+    for (const z of depths) {
+      for (const y of rows) {
+        for (const x of columns) {
+          this.addCubeWithEdges({
+            geometry,
+            edgeGeometry,
+            edgeMaterial,
+            color: palette[index % palette.length],
+            position: [x, y, z],
+          });
+          index += 1;
+        }
+      }
     }
   }
 
-  private addBackPlane(): void {
-    const plane = new Mesh(
-      new PlaneGeometry(1.8, 1.1),
-      new MeshStandardMaterial({
-        color: "#111820",
-        roughness: 0.8,
-        metalness: 0,
-      }),
-    );
-    plane.position.set(0, 0, -2.7);
-    this.content.add(plane);
+  private addCubeWithEdges(config: {
+    geometry: BoxGeometry;
+    edgeGeometry: EdgesGeometry;
+    edgeMaterial: LineBasicMaterial;
+    color: string;
+    position: [number, number, number];
+  }): void {
+    const material = new MeshStandardMaterial({
+      color: config.color,
+      roughness: 0.42,
+      metalness: 0.08,
+    });
+    const cubeGroup = new Group();
+    const cube = new Mesh(config.geometry, material);
+    const edge = new LineSegments(config.edgeGeometry, config.edgeMaterial);
+    const [x, y, z] = config.position;
+
+    cubeGroup.add(cube, edge);
+    cubeGroup.position.set(x, y, z);
+    this.content.add(cubeGroup);
   }
 
   private readonly resize = (): void => {
@@ -197,4 +181,3 @@ export class Virtual3DScene {
     this.camera.aspect = width / Math.max(height, 1);
   };
 }
-
