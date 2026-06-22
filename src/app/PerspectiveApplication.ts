@@ -26,6 +26,7 @@ export class PerspectiveApplication {
   private activeProviderKind: ViewpointProviderKind = "mouse";
   // 每次切换 provider 都取消旧订阅，避免两个输入源同时推送 Viewpoint。
   private unsubscribeViewpoint: (() => void) | undefined;
+  private readonly unsubscribeCameraRuntimeFailure: () => void;
   // 渲染循环读取这里的最新 Viewpoint，再交给 Screen2D 生成 RenderView。
   private activeViewpoint: Viewpoint;
   private frameHandle = 0;
@@ -55,6 +56,11 @@ export class PerspectiveApplication {
         void this.useViewpointProvider(kind);
       },
     });
+
+    this.unsubscribeCameraRuntimeFailure =
+      this.cameraProvider.subscribeRuntimeFailure((error) => {
+        void this.handleCameraRuntimeFailure(error);
+      });
   }
 
   async start(): Promise<void> {
@@ -67,6 +73,7 @@ export class PerspectiveApplication {
     // 停止顺序：动画帧、订阅、当前 provider、3D 场景资源。
     cancelAnimationFrame(this.frameHandle);
     this.unsubscribeViewpoint?.();
+    this.unsubscribeCameraRuntimeFailure();
     this.activeProvider.stop();
     this.virtual3DScene.dispose();
   }
@@ -119,6 +126,15 @@ export class PerspectiveApplication {
     if (this.activeProviderKind === "mouse") {
       this.mouseProvider.reset();
     }
+  }
+
+  private async handleCameraRuntimeFailure(error: Error): Promise<void> {
+    if (this.activeProviderKind !== "camera") {
+      return;
+    }
+
+    await this.useViewpointProvider("mouse");
+    this.telemetry.setProviderStatus(`Camera lost: ${error.message}`);
   }
 
   private readonly loop = (timeMs: number): void => {

@@ -44,6 +44,8 @@ const defaultOptions: CameraViewpointProviderOptions = {
 
 const eyeLandmarkIndexes = [33, 133, 263, 362] as const;
 
+export type CameraRuntimeFailureListener = (error: Error) => void;
+
 export class CameraViewpointProvider implements ViewpointProvider {
   // 对外仍然只表现为 ViewpointProvider；MediaPipe、视频流和关键点都封装在对象内部。
   private readonly emitter = new ViewpointEmitter();
@@ -53,6 +55,8 @@ export class CameraViewpointProvider implements ViewpointProvider {
   private stream: MediaStream | undefined;
   private frameHandle = 0;
   private active = false;
+  private recoveringStream = false;
+  private runtimeFailureListeners = new Set<CameraRuntimeFailureListener>();
   // 模型初始化较重，缓存 Promise 可以避免快速切换 provider 时重复加载。
   private initializing: Promise<void> | undefined;
   private faceLandmarker: FaceLandmarker | undefined;
@@ -80,7 +84,6 @@ export class CameraViewpointProvider implements ViewpointProvider {
     try {
       // 先打开摄像头，让浏览器在用户操作后的同一条调用链里弹出授权窗口。
       // MediaPipe 模型初始化较慢，放在授权之后可以避免用户看到“无响应”的切换状态。
-      await this.ensureCameraPermission();
       stream = await this.requestCameraStream();
       await this.ensureFaceLandmarker();
 
@@ -117,7 +120,14 @@ export class CameraViewpointProvider implements ViewpointProvider {
     return this.emitter.subscribe(listener);
   }
 
-  private async ensureCameraPermission(): Promise<void> {
+  subscribeRuntimeFailure(listener: CameraRuntimeFailureListener): () => void {
+    this.runtimeFailureListeners.add(listener);
+    return () => {
+      this.runtimeFailureListeners.delete(listener);
+    };
+  }
+
+  private ensureCameraApiAvailable(): void {
     if (!window.isSecureContext) {
       throw new Error(
         `Camera capture is unavailable because this page is not in a secure context. Open http://127.0.0.1:5173 in an external Edge or Chrome window. ${this.createBrowserDiagnostics()}`,
@@ -138,24 +148,6 @@ export class CameraViewpointProvider implements ViewpointProvider {
       throw new Error(
         `Camera capture API getUserMedia is unavailable. ${this.createBrowserDiagnostics()}`,
       );
-    }
-
-    // permissions.query 并非所有浏览器都完整支持；不可用时交给 getUserMedia 触发授权流程。
-    if (!navigator.permissions?.query) {
-      return;
-    }
-
-    try {
-      const result = await navigator.permissions.query({
-        name: "camera" as PermissionName,
-      });
-      if (result.state === "denied") {
-        throw new Error("Camera permission has been denied by the browser.");
-      }
-    } catch (error) {
-      if (error instanceof Error && error.message.includes("denied")) {
-        throw error;
-      }
     }
   }
 
@@ -199,6 +191,8 @@ export class CameraViewpointProvider implements ViewpointProvider {
   }
 
   private async requestCameraStream(): Promise<MediaStream> {
+    this.ensureCameraApiAvailable();
+
     const constraints: MediaStreamConstraints = {
       audio: false,
       video: {
@@ -269,6 +263,11 @@ export class CameraViewpointProvider implements ViewpointProvider {
   };
 
   private updateFromCameraFrame(timeMs: number): void {
+    if (!this.hasUsableCameraFrameSource()) {
+      void this.recoverCameraStream();
+      return;
+    }
+
     // requestAnimationFrame 通常是 60 FPS，但人脸检测不需要每帧运行。
     // 降频检测可以减少 CPU 占用，渲染循环仍然用上一帧 Viewpoint 保持流畅。
     if (
@@ -291,6 +290,54 @@ export class CameraViewpointProvider implements ViewpointProvider {
 
     this.latest = this.createViewpoint(eyeCenter);
     this.emitter.emit(this.latest);
+  }
+
+  private hasUsableCameraFrameSource(): boolean {
+    if (!this.stream || this.stream.active === false) {
+      return false;
+    }
+
+    const videoTracks = this.stream.getVideoTracks();
+    if (videoTracks.length === 0) {
+      return false;
+    }
+
+    const hasLiveTrack = videoTracks.some((track) => track.readyState === "live");
+    if (!hasLiveTrack) {
+      return false;
+    }
+
+    return true;
+  }
+
+  private async recoverCameraStream(): Promise<void> {
+    if (!this.active || this.recoveringStream) {
+      return;
+    }
+
+    this.recoveringStream = true;
+
+    try {
+      const nextStream = await this.requestCameraStream();
+      this.stopStream(this.stream);
+      this.stream = nextStream;
+      this.video.srcObject = nextStream;
+      await this.video.play();
+      this.lastDetectionMs = 0;
+    } catch (error) {
+      const normalizedError =
+        error instanceof Error ? error : new Error(String(error));
+      this.stop();
+      this.emitRuntimeFailure(normalizedError);
+    } finally {
+      this.recoveringStream = false;
+    }
+  }
+
+  private emitRuntimeFailure(error: Error): void {
+    for (const listener of this.runtimeFailureListeners) {
+      listener(error);
+    }
   }
 
   private getEyeCenter(
