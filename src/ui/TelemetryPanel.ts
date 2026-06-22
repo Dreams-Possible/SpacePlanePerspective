@@ -1,16 +1,18 @@
 import type { Viewpoint } from "../domain/viewpoint";
 
-export type ViewpointProviderKind = "mouse" | "camera";
+export type ViewpointProviderKind = "none" | "mouse" | "camera";
 
 export interface TelemetryPanelActions {
   resetViewpoint(): void;
   setViewpointProvider(kind: ViewpointProviderKind): void;
+  setCameraPreview(enabled: boolean): void;
 }
 
 export class TelemetryPanel {
   private readonly root: HTMLElement;
   private readonly providerSelect: HTMLSelectElement;
   private readonly providerStatusValue: HTMLElement;
+  private readonly previewToggle: HTMLInputElement;
   private readonly xValue: HTMLElement;
   private readonly yValue: HTMLElement;
   private readonly zValue: HTMLElement;
@@ -43,15 +45,29 @@ export class TelemetryPanel {
     this.providerSelect.className = "provider-select";
     this.providerSelect.setAttribute("aria-label", "Viewpoint provider");
     this.providerSelect.append(
+      createOption("none", "None"),
       createOption("mouse", "Mouse"),
       createOption("camera", "Camera"),
     );
-    this.providerSelect.value = "mouse";
+    this.providerSelect.value = "none";
     this.providerSelect.addEventListener("change", () => {
       actions.setViewpointProvider(
         this.providerSelect.value as ViewpointProviderKind,
       );
     });
+
+    this.previewToggle = document.createElement("input");
+    this.previewToggle.type = "checkbox";
+    this.previewToggle.className = "preview-checkbox";
+    this.previewToggle.addEventListener("change", () => {
+      actions.setCameraPreview(this.previewToggle.checked);
+    });
+
+    const previewRow = document.createElement("label");
+    previewRow.className = "toggle-row";
+    const previewLabel = document.createElement("span");
+    previewLabel.textContent = "Preview";
+    previewRow.append(previewLabel, this.previewToggle);
 
     this.providerStatusValue = this.createValue("Provider");
     this.xValue = this.createValue("X");
@@ -61,6 +77,7 @@ export class TelemetryPanel {
     this.root.append(
       header,
       this.providerSelect,
+      previewRow,
       this.providerStatusValue,
       this.xValue,
       this.yValue,

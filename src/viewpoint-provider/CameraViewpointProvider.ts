@@ -38,9 +38,13 @@ export class CameraViewpointProvider implements ViewpointProvider {
   private readonly options: CameraViewpointProviderOptions;
   // video 不挂到页面上，只作为摄像头帧输入给 MediaPipe。
   private readonly video = document.createElement("video");
+  private readonly overlayCanvas = document.createElement("canvas");
+  private readonly overlayContext: CanvasRenderingContext2D;
   private stream: MediaStream | undefined;
   private frameHandle = 0;
   private active = false;
+  private previewEnabled = false;
+  private previewRoot: HTMLElement | undefined;
   private recoveringStream = false;
   private runtimeFailureListeners = new Set<CameraRuntimeFailureListener>();
   // 模型初始化较重，缓存 Promise 可以避免快速切换 provider 时重复加载。
@@ -58,6 +62,14 @@ export class CameraViewpointProvider implements ViewpointProvider {
 
     this.video.muted = true;
     this.video.playsInline = true;
+    this.video.className = "camera-preview-video";
+    this.overlayCanvas.className = "camera-preview-overlay";
+
+    const context = this.overlayCanvas.getContext("2d");
+    if (!context) {
+      throw new Error("Camera preview overlay cannot create 2D context.");
+    }
+    this.overlayContext = context;
   }
 
   async start(): Promise<void> {
@@ -78,6 +90,7 @@ export class CameraViewpointProvider implements ViewpointProvider {
       await this.video.play();
       this.active = true;
       this.lastDetectionMs = 0;
+      this.syncPreviewVisibility();
       this.tick();
       this.emitter.emit(this.latest);
     } catch (error) {
@@ -93,6 +106,7 @@ export class CameraViewpointProvider implements ViewpointProvider {
     cancelAnimationFrame(this.frameHandle);
     this.video.pause();
     this.video.srcObject = null;
+    this.unmountPreview();
 
     this.stopStream(this.stream);
     this.stream = undefined;
@@ -111,6 +125,11 @@ export class CameraViewpointProvider implements ViewpointProvider {
     return () => {
       this.runtimeFailureListeners.delete(listener);
     };
+  }
+
+  setPreviewEnabled(enabled: boolean): void {
+    this.previewEnabled = enabled;
+    this.syncPreviewVisibility();
   }
 
   private ensureCameraApiAvailable(): void {
@@ -211,6 +230,7 @@ export class CameraViewpointProvider implements ViewpointProvider {
     const face = result.faceLandmarks[0];
     // 当前只取双眼附近关键点的中心作为观察者 XY，不把非核心的置信度等信息暴露到 Viewpoint。
     const eyeCenter = face ? this.getEyeCenter(face) : undefined;
+    this.drawPreview(face, eyeCenter);
 
     if (!eyeCenter) {
       return;
@@ -266,6 +286,130 @@ export class CameraViewpointProvider implements ViewpointProvider {
     for (const listener of this.runtimeFailureListeners) {
       listener(error);
     }
+  }
+
+  private syncPreviewVisibility(): void {
+    if (this.previewEnabled && this.active) {
+      this.mountPreview();
+      return;
+    }
+
+    this.unmountPreview();
+  }
+
+  private mountPreview(): void {
+    if (this.previewRoot) {
+      return;
+    }
+
+    const root = document.createElement("aside");
+    root.className = "camera-preview-panel";
+
+    const title = document.createElement("div");
+    title.className = "camera-preview-title";
+    title.textContent = "Camera Preview";
+
+    const stage = document.createElement("div");
+    stage.className = "camera-preview-stage";
+    stage.append(this.video, this.overlayCanvas);
+
+    root.append(title, stage);
+    document.body.append(root);
+    this.previewRoot = root;
+  }
+
+  private unmountPreview(): void {
+    this.clearPreview();
+    this.previewRoot?.remove();
+    this.previewRoot = undefined;
+  }
+
+  private drawPreview(
+    landmarks: NormalizedLandmark[] | undefined,
+    eyeCenter: { x: number; y: number } | undefined,
+  ): void {
+    if (!this.previewRoot || !this.previewEnabled) {
+      return;
+    }
+
+    const width = this.video.videoWidth || this.options.cameraWidth;
+    const height = this.video.videoHeight || this.options.cameraHeight;
+    if (this.overlayCanvas.width !== width || this.overlayCanvas.height !== height) {
+      this.overlayCanvas.width = width;
+      this.overlayCanvas.height = height;
+    }
+
+    this.clearPreview();
+    if (!landmarks) {
+      return;
+    }
+
+    const faceBounds = this.getFaceBounds(landmarks);
+    if (faceBounds) {
+      this.overlayContext.strokeStyle = "#58d6b2";
+      this.overlayContext.lineWidth = 3;
+      this.overlayContext.strokeRect(
+        faceBounds.x * width,
+        faceBounds.y * height,
+        faceBounds.width * width,
+        faceBounds.height * height,
+      );
+    }
+
+    this.overlayContext.fillStyle = "#ffcf66";
+    for (const index of eyeLandmarkIndexes) {
+      const point = landmarks[index];
+      if (point) {
+        this.drawPreviewPoint(point.x * width, point.y * height, 4);
+      }
+    }
+
+    if (eyeCenter) {
+      this.overlayContext.fillStyle = "#f26d6d";
+      this.drawPreviewPoint(eyeCenter.x * width, eyeCenter.y * height, 6);
+    }
+  }
+
+  private clearPreview(): void {
+    this.overlayContext.clearRect(
+      0,
+      0,
+      this.overlayCanvas.width,
+      this.overlayCanvas.height,
+    );
+  }
+
+  private drawPreviewPoint(x: number, y: number, radius: number): void {
+    this.overlayContext.beginPath();
+    this.overlayContext.arc(x, y, radius, 0, Math.PI * 2);
+    this.overlayContext.fill();
+  }
+
+  private getFaceBounds(
+    landmarks: NormalizedLandmark[],
+  ): { x: number; y: number; width: number; height: number } | undefined {
+    if (landmarks.length === 0) {
+      return undefined;
+    }
+
+    let minX = 1;
+    let minY = 1;
+    let maxX = 0;
+    let maxY = 0;
+
+    for (const landmark of landmarks) {
+      minX = Math.min(minX, landmark.x);
+      minY = Math.min(minY, landmark.y);
+      maxX = Math.max(maxX, landmark.x);
+      maxY = Math.max(maxY, landmark.y);
+    }
+
+    return {
+      x: minX,
+      y: minY,
+      width: Math.max(0, maxX - minX),
+      height: Math.max(0, maxY - minY),
+    };
   }
 
   private getEyeCenter(
