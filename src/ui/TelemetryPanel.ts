@@ -104,6 +104,7 @@ export class TelemetryPanel {
     const valueElement = row.querySelector<HTMLElement>(".readout-value");
     if (valueElement) {
       valueElement.textContent = value;
+      valueElement.title = value;
     }
   }
 }
