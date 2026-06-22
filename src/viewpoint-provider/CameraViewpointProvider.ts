@@ -75,18 +75,28 @@ export class CameraViewpointProvider implements ViewpointProvider {
       return;
     }
 
-    // 先打开摄像头，让浏览器在用户操作后的同一条调用链里弹出授权窗口。
-    // MediaPipe 模型初始化较慢，放在授权之后可以避免用户看到“无响应”的切换状态。
-    await this.ensureCameraPermission();
-    this.stream = await this.requestCameraStream();
-    await this.ensureFaceLandmarker();
+    let stream: MediaStream | undefined;
 
-    this.video.srcObject = this.stream;
-    await this.video.play();
-    this.active = true;
-    this.lastDetectionMs = 0;
-    this.tick();
-    this.emitter.emit(this.latest);
+    try {
+      // 先打开摄像头，让浏览器在用户操作后的同一条调用链里弹出授权窗口。
+      // MediaPipe 模型初始化较慢，放在授权之后可以避免用户看到“无响应”的切换状态。
+      await this.ensureCameraPermission();
+      stream = await this.requestCameraStream();
+      await this.ensureFaceLandmarker();
+
+      this.stream = stream;
+      this.video.srcObject = this.stream;
+      await this.video.play();
+      this.active = true;
+      this.lastDetectionMs = 0;
+      this.tick();
+      this.emitter.emit(this.latest);
+    } catch (error) {
+      // start() 自己清理已经打开的摄像头流，保证 provider 离开 app 装配层后也不会泄漏资源。
+      this.stopStream(stream);
+      this.video.srcObject = null;
+      throw error;
+    }
   }
 
   stop(): void {
@@ -95,12 +105,8 @@ export class CameraViewpointProvider implements ViewpointProvider {
     this.video.pause();
     this.video.srcObject = null;
 
-    if (this.stream) {
-      for (const track of this.stream.getTracks()) {
-        track.stop();
-      }
-      this.stream = undefined;
-    }
+    this.stopStream(this.stream);
+    this.stream = undefined;
   }
 
   getLatest(): Viewpoint {
@@ -150,6 +156,16 @@ export class CameraViewpointProvider implements ViewpointProvider {
       if (error instanceof Error && error.message.includes("denied")) {
         throw error;
       }
+    }
+  }
+
+  private stopStream(stream: MediaStream | undefined): void {
+    if (!stream) {
+      return;
+    }
+
+    for (const track of stream.getTracks()) {
+      track.stop();
     }
   }
 
