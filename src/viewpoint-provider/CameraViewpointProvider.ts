@@ -37,8 +37,10 @@ export class CameraViewpointProvider implements ViewpointProvider {
   // 对外仍然只表现为 ViewpointProvider；MediaPipe、视频流和关键点都封装在对象内部。
   private readonly emitter = new ViewpointEmitter();
   private readonly options: CameraViewpointProviderOptions;
-  // video 不挂到页面上，只作为摄像头帧输入给 MediaPipe；预览画面由 canvas 统一绘制。
+  // video 不挂到页面上，只作为摄像头原始流入口；检测和预览都使用 frameCanvas 这张同源帧。
   private readonly video = document.createElement("video");
+  private readonly frameCanvas = document.createElement("canvas");
+  private readonly frameContext: CanvasRenderingContext2D;
   private readonly previewCanvas = document.createElement("canvas");
   private readonly previewContext: CanvasRenderingContext2D;
   private stream: MediaStream | undefined;
@@ -66,6 +68,12 @@ export class CameraViewpointProvider implements ViewpointProvider {
     this.video.muted = true;
     this.video.playsInline = true;
     this.previewCanvas.className = "camera-preview-canvas";
+
+    const frameContext = this.frameCanvas.getContext("2d");
+    if (!frameContext) {
+      throw new Error("Camera frame canvas cannot create 2D context.");
+    }
+    this.frameContext = frameContext;
 
     const context = this.previewCanvas.getContext("2d");
     if (!context) {
@@ -233,13 +241,14 @@ export class CameraViewpointProvider implements ViewpointProvider {
     if (
       !this.faceLandmarker ||
       this.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
-      timeMs - this.lastDetectionMs < this.options.detectionIntervalMs
+      timeMs - this.lastDetectionMs < this.options.detectionIntervalMs ||
+      !this.copyVideoFrameToCanvas()
     ) {
       return;
     }
 
     this.lastDetectionMs = timeMs;
-    const result = this.faceLandmarker.detectForVideo(this.video, timeMs);
+    const result = this.faceLandmarker.detectForVideo(this.frameCanvas, timeMs);
     const face = result.faceLandmarks[0];
     // 当前只取双眼附近关键点的中心作为观察者 XY，不把非核心的置信度等信息暴露到 Viewpoint。
     const eyeCenter = face ? this.getEyeCenter(face) : undefined;
@@ -347,16 +356,15 @@ export class CameraViewpointProvider implements ViewpointProvider {
       return;
     }
 
-    const width = this.video.videoWidth || this.options.cameraWidth;
-    const height = this.video.videoHeight || this.options.cameraHeight;
-    this.previewRoot.style.setProperty("--camera-aspect", `${width} / ${height}`);
+    const width = this.frameCanvas.width || this.options.cameraWidth;
+    const height = this.frameCanvas.height || this.options.cameraHeight;
     if (this.previewCanvas.width !== width || this.previewCanvas.height !== height) {
       this.previewCanvas.width = width;
       this.previewCanvas.height = height;
     }
 
     this.clearPreview();
-    this.previewContext.drawImage(this.video, 0, 0, width, height);
+    this.previewContext.drawImage(this.frameCanvas, 0, 0, width, height);
 
     if (!landmarks) {
       return;
@@ -407,6 +415,23 @@ export class CameraViewpointProvider implements ViewpointProvider {
       this.previewCanvas.width,
       this.previewCanvas.height,
     );
+  }
+
+  private copyVideoFrameToCanvas(): boolean {
+    const width = this.video.videoWidth;
+    const height = this.video.videoHeight;
+
+    if (width <= 0 || height <= 0) {
+      return false;
+    }
+
+    if (this.frameCanvas.width !== width || this.frameCanvas.height !== height) {
+      this.frameCanvas.width = width;
+      this.frameCanvas.height = height;
+    }
+
+    this.frameContext.drawImage(this.video, 0, 0, width, height);
+    return true;
   }
 
   private drawPreviewPoint(x: number, y: number, radius: number): void {
