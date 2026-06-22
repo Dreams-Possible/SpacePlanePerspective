@@ -106,8 +106,22 @@ export class CameraViewpointProvider implements ViewpointProvider {
   }
 
   private async ensureCameraPermission(): Promise<void> {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error("This browser does not support camera capture.");
+    if (!window.isSecureContext) {
+      throw new Error(
+        "Camera capture is unavailable because this page is not in a secure context. Open http://localhost:5173 in an external Edge or Chrome window instead of file:// or an IDE preview.",
+      );
+    }
+
+    if (!navigator.mediaDevices) {
+      throw new Error(
+        "Camera capture API navigator.mediaDevices is unavailable. This usually means the page is running inside an IDE preview/WebView or a restricted browser shell. Open http://localhost:5173 in an external Edge or Chrome window.",
+      );
+    }
+
+    if (!navigator.mediaDevices.getUserMedia) {
+      throw new Error(
+        "Camera capture API getUserMedia is unavailable. Open http://localhost:5173 in an external Edge or Chrome window and check browser camera permissions.",
+      );
     }
 
     // permissions.query 并非所有浏览器都完整支持；不可用时交给 getUserMedia 触发授权流程。
