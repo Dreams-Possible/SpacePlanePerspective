@@ -1,11 +1,16 @@
 import type { Viewpoint } from "../domain/viewpoint";
 
+export type ViewpointProviderKind = "mouse" | "camera";
+
 export interface TelemetryPanelActions {
   resetViewpoint(): void;
+  setViewpointProvider(kind: ViewpointProviderKind): void;
 }
 
 export class TelemetryPanel {
   private readonly root: HTMLElement;
+  private readonly providerSelect: HTMLSelectElement;
+  private readonly providerStatusValue: HTMLElement;
   private readonly xValue: HTMLElement;
   private readonly yValue: HTMLElement;
   private readonly zValue: HTMLElement;
@@ -34,12 +39,29 @@ export class TelemetryPanel {
     header.className = "panel-header";
     header.append(title, resetButton);
 
+    this.providerSelect = document.createElement("select");
+    this.providerSelect.className = "provider-select";
+    this.providerSelect.setAttribute("aria-label", "Viewpoint provider");
+    this.providerSelect.append(
+      createOption("mouse", "Mouse"),
+      createOption("camera", "Camera"),
+    );
+    this.providerSelect.value = "mouse";
+    this.providerSelect.addEventListener("change", () => {
+      actions.setViewpointProvider(
+        this.providerSelect.value as ViewpointProviderKind,
+      );
+    });
+
+    this.providerStatusValue = this.createValue("Provider");
     this.xValue = this.createValue("X");
     this.yValue = this.createValue("Y");
     this.zValue = this.createValue("Z");
 
     this.root.append(
       header,
+      this.providerSelect,
+      this.providerStatusValue,
       this.xValue,
       this.yValue,
       this.zValue,
@@ -52,6 +74,14 @@ export class TelemetryPanel {
     this.setValue(this.xValue, `${eye.x.toFixed(3)} m`);
     this.setValue(this.yValue, `${eye.y.toFixed(3)} m`);
     this.setValue(this.zValue, `${eye.z.toFixed(3)} m`);
+  }
+
+  setProviderKind(kind: ViewpointProviderKind): void {
+    this.providerSelect.value = kind;
+  }
+
+  setProviderStatus(status: string): void {
+    this.setValue(this.providerStatusValue, status);
   }
 
   private createValue(label: string): HTMLElement {
@@ -76,4 +106,11 @@ export class TelemetryPanel {
       valueElement.textContent = value;
     }
   }
+}
+
+function createOption(value: ViewpointProviderKind, label: string): HTMLOptionElement {
+  const option = document.createElement("option");
+  option.value = value;
+  option.textContent = label;
+  return option;
 }
