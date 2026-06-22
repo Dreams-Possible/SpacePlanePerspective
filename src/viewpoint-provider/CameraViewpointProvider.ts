@@ -6,6 +6,20 @@ import {
 import type { Viewpoint, ViewpointListener } from "../domain/viewpoint";
 import { ViewpointEmitter, type ViewpointProvider } from "./ViewpointProvider";
 
+type LegacyGetUserMedia = (
+  constraints: MediaStreamConstraints,
+  successCallback: (stream: MediaStream) => void,
+  errorCallback: (error: DOMException) => void,
+) => void;
+
+declare global {
+  interface Navigator {
+    getUserMedia?: LegacyGetUserMedia;
+    webkitGetUserMedia?: LegacyGetUserMedia;
+    mozGetUserMedia?: LegacyGetUserMedia;
+  }
+}
+
 export interface CameraViewpointProviderOptions {
   horizontalRangeMeters: number;
   verticalRangeMeters: number;
@@ -61,19 +75,11 @@ export class CameraViewpointProvider implements ViewpointProvider {
       return;
     }
 
-    // 先检查权限和模型，再打开摄像头。失败时 app 层会回退到鼠标 provider。
+    // 先打开摄像头，让浏览器在用户操作后的同一条调用链里弹出授权窗口。
+    // MediaPipe 模型初始化较慢，放在授权之后可以避免用户看到“无响应”的切换状态。
     await this.ensureCameraPermission();
+    this.stream = await this.requestCameraStream();
     await this.ensureFaceLandmarker();
-
-    // 低分辨率输入足够判断眼部 XY，能明显降低普通电脑的摄像头和推理压力。
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        facingMode: "user",
-        width: { ideal: this.options.cameraWidth },
-        height: { ideal: this.options.cameraHeight },
-      },
-    });
 
     this.video.srcObject = this.stream;
     await this.video.play();
@@ -112,15 +118,19 @@ export class CameraViewpointProvider implements ViewpointProvider {
       );
     }
 
-    if (!navigator.mediaDevices) {
+    if (!navigator.mediaDevices && !this.hasLegacyGetUserMedia()) {
       throw new Error(
-        `Camera capture API navigator.mediaDevices is unavailable. Open http://127.0.0.1:5173 in an external Edge or Chrome window, then check the diagnostics below. ${this.createBrowserDiagnostics()}`,
+        `Camera capture API navigator.mediaDevices is unavailable and no legacy getUserMedia API exists. ${this.createBrowserDiagnostics()}`,
       );
     }
 
-    if (!navigator.mediaDevices.getUserMedia) {
+    if (
+      navigator.mediaDevices &&
+      !navigator.mediaDevices.getUserMedia &&
+      !this.hasLegacyGetUserMedia()
+    ) {
       throw new Error(
-        `Camera capture API getUserMedia is unavailable. Open http://127.0.0.1:5173 in an external Edge or Chrome window and check browser camera permissions. ${this.createBrowserDiagnostics()}`,
+        `Camera capture API getUserMedia is unavailable. ${this.createBrowserDiagnostics()}`,
       );
     }
 
@@ -159,8 +169,47 @@ export class CameraViewpointProvider implements ViewpointProvider {
       `topLevelWindow=${String(isTopLevelWindow)}`,
       `mediaDevices=${String(Boolean(navigator.mediaDevices))}`,
       `getUserMedia=${String(Boolean(navigator.mediaDevices?.getUserMedia))}`,
+      `legacyGetUserMedia=${String(this.hasLegacyGetUserMedia())}`,
       `userAgent=${navigator.userAgent}`,
     ].join(" | ");
+  }
+
+  private hasLegacyGetUserMedia(): boolean {
+    return Boolean(
+      navigator.getUserMedia ||
+        navigator.webkitGetUserMedia ||
+        navigator.mozGetUserMedia,
+    );
+  }
+
+  private async requestCameraStream(): Promise<MediaStream> {
+    const constraints: MediaStreamConstraints = {
+      audio: false,
+      video: {
+        facingMode: "user",
+        width: { ideal: this.options.cameraWidth },
+        height: { ideal: this.options.cameraHeight },
+      },
+    };
+
+    if (navigator.mediaDevices?.getUserMedia) {
+      return navigator.mediaDevices.getUserMedia(constraints);
+    }
+
+    const legacyGetUserMedia =
+      navigator.getUserMedia ||
+      navigator.webkitGetUserMedia ||
+      navigator.mozGetUserMedia;
+
+    if (!legacyGetUserMedia) {
+      throw new Error(
+        `No camera capture API is available. ${this.createBrowserDiagnostics()}`,
+      );
+    }
+
+    return new Promise((resolve, reject) => {
+      legacyGetUserMedia.call(navigator, constraints, resolve, reject);
+    });
   }
 
   private async ensureFaceLandmarker(): Promise<void> {
