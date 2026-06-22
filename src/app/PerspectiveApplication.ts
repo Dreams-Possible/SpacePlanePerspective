@@ -1,33 +1,32 @@
 import { type Viewpoint } from "../domain/viewpoint";
 import { Screen2D, defaultScreen2DConfig } from "../screen-2d/Screen2D";
-import { CameraViewpointProvider } from "../viewpoint-provider/CameraViewpointProvider";
-import { MouseViewpointProvider } from "../viewpoint-provider/MouseViewpointProvider";
-import type { ViewpointProvider } from "../viewpoint-provider/ViewpointProvider";
-import { Virtual3DScene } from "../virtual-3d-scene/Virtual3DScene";
 import {
   TelemetryPanel,
   type ViewpointProviderKind,
 } from "../ui/TelemetryPanel";
+import { CameraViewpointProvider } from "../viewpoint-provider/CameraViewpointProvider";
+import { MouseViewpointProvider } from "../viewpoint-provider/MouseViewpointProvider";
+import type { ViewpointProvider } from "../viewpoint-provider/ViewpointProvider";
+import { Virtual3DScene } from "../virtual-3d-scene/Virtual3DScene";
 
 export class PerspectiveApplication {
-  // 画布宿主节点。鼠标视点提供器监听这个区域，虚拟 3D 场景也把 canvas 挂在这里。
+  // 画布宿主节点。鼠标 provider 监听这个区域，3D 场景也把 canvas 挂在这里。
   private readonly sceneHost: HTMLElement;
-  // 三大并列对象之一：视点提供器对象的两个当前实现。
-  // app 层只负责选择使用哪一个，不把鼠标或摄像头细节泄漏给 Screen2D / Virtual3DScene。
+  // ViewpointProvider 是三大并列对象之一。这里保留两个具体实现：鼠标模拟和摄像头追踪。
   private readonly mouseProvider: MouseViewpointProvider;
   private readonly cameraProvider = new CameraViewpointProvider();
-  // 三大并列对象之一：屏幕 2D 对象。它把 Viewpoint 转换成 Virtual3DScene 可消费的 RenderView。
+  // Screen2D 是三大并列对象之一。它只负责把观察者位置换算成 3D 场景可消费的 RenderView。
   private readonly screen2D = new Screen2D(defaultScreen2DConfig);
-  // 三大并列对象之一：虚拟 3D 场景对象。它只接收 RenderView 并负责渲染。
+  // Virtual3DScene 是三大并列对象之一。它只接收 RenderView，并把当前 3D 世界画出来。
   private readonly virtual3DScene: Virtual3DScene;
-  // 临时调试 UI。它不是核心架构对象，只负责显示状态和接收用户切换 provider 的操作。
+  // TelemetryPanel 是临时审查 UI，不属于核心架构对象。它只显示状态并把用户操作回传给 app 层。
   private readonly telemetry: TelemetryPanel;
-  // 当前正在工作的视点提供器。运行时可以在鼠标和摄像头之间切换。
+  // 当前正在工作的视点提供器。切换输入源时只替换这一段管道的源头。
   private activeProvider: ViewpointProvider;
   private activeProviderKind: ViewpointProviderKind = "mouse";
-  // 每次切换 provider 时都要取消旧订阅，避免旧 provider 继续推送过期 Viewpoint。
+  // 每次切换 provider 都取消旧订阅，避免两个输入源同时推送 Viewpoint。
   private unsubscribeViewpoint: (() => void) | undefined;
-  // 当前管道里最新的 Viewpoint。渲染循环每帧用它生成 RenderView。
+  // 渲染循环读取这里的最新 Viewpoint，再交给 Screen2D 生成 RenderView。
   private activeViewpoint: Viewpoint;
   private frameHandle = 0;
 
@@ -39,18 +38,17 @@ export class PerspectiveApplication {
     this.sceneHost.setAttribute("aria-label", "Perspective scene");
     this.root.append(this.sceneHost);
 
-    // 默认视点来源是鼠标。摄像头需要用户授权，所以不能在构造阶段主动启动。
+    // 默认使用鼠标模拟。摄像头需要用户授权，所以只能在用户切换到 Camera 后启动。
     this.mouseProvider = new MouseViewpointProvider(this.sceneHost);
     this.activeProvider = this.mouseProvider;
     this.activeViewpoint = this.mouseProvider.getLatest();
 
-    // Screen2D 和 Virtual3DScene 是并列对象，二者通过 RenderView 通信。
-    // app 层负责把 screen2D.getConfig() 传给场景，用于绘制屏幕边框等验证辅助内容。
+    // app 层只负责把三个并列对象串起来，不把鼠标、摄像头或 Three.js 细节散到别处。
     this.virtual3DScene = new Virtual3DScene(
       this.sceneHost,
       this.screen2D.getConfig(),
     );
-    // UI 的动作只回调到 app 层。app 再决定调用哪个 provider，避免 UI 直接依赖具体 provider。
+
     this.telemetry = new TelemetryPanel(this.root, {
       resetViewpoint: () => this.resetViewpoint(),
       setViewpointProvider: (kind) => {
@@ -60,14 +58,13 @@ export class PerspectiveApplication {
   }
 
   async start(): Promise<void> {
-    // 启动默认 provider 后再进入渲染循环。
-    // 渲染循环本身不关心视点来自鼠标还是摄像头。
+    // 启动默认 provider 后进入渲染循环。循环本身不关心 Viewpoint 来自鼠标还是摄像头。
     await this.useViewpointProvider("mouse");
     this.loop(0);
   }
 
   stop(): void {
-    // 停止应用时按装配顺序释放：动画帧、视点订阅、当前 provider、3D 场景。
+    // 停止顺序：动画帧、订阅、当前 provider、3D 场景资源。
     cancelAnimationFrame(this.frameHandle);
     this.unsubscribeViewpoint?.();
     this.activeProvider.stop();
@@ -75,11 +72,10 @@ export class PerspectiveApplication {
   }
 
   private async useViewpointProvider(kind: ViewpointProviderKind): Promise<void> {
-    // 记录旧 provider。摄像头启动失败时回退，保证系统仍然有可用 Viewpoint。
     const previousKind = this.activeProviderKind;
     const nextProvider = this.getProvider(kind);
 
-    // 切换前先停止旧 provider，并取消旧订阅。这样不会出现两个 provider 同时推动视点。
+    // 切换前先停掉旧源头，保证管道始终只有一个 ViewpointProvider 在输出。
     this.unsubscribeViewpoint?.();
     this.activeProvider.stop();
     this.activeProvider = nextProvider;
@@ -92,20 +88,21 @@ export class PerspectiveApplication {
     });
 
     try {
-      // 摄像头 provider 会在 start() 内部触发浏览器权限流程。
-      // 鼠标 provider 则只是绑定 pointer / wheel 事件。
+      // 摄像头 provider 会在 start() 内部完成权限检查、视频流启动和人脸模型初始化。
       await this.activeProvider.start();
       this.activeViewpoint = this.activeProvider.getLatest();
       this.telemetry.setProviderStatus(kind);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.telemetry.setProviderStatus(`Camera failed`);
 
       if (kind === "camera") {
-        // 摄像头不可用时自动回退到旧 provider，不让渲染管道断掉。
+        // 摄像头失败时回退到旧 provider。这样渲染管道不断线，用户仍然可以用鼠标验证效果。
         await this.useViewpointProvider(previousKind);
         this.telemetry.setProviderStatus(`Camera failed: ${message}`);
+        return;
       }
+
+      this.telemetry.setProviderStatus(`${kind} failed: ${message}`);
     }
   }
 
@@ -118,7 +115,7 @@ export class PerspectiveApplication {
   }
 
   private resetViewpoint(): void {
-    // 重置只对鼠标 provider 有意义。摄像头 provider 的视点来自实时画面，不能手动归零。
+    // 重置只对鼠标模拟有意义。摄像头视点来自实时画面，不能手动归零。
     if (this.activeProviderKind === "mouse") {
       this.mouseProvider.reset();
     }

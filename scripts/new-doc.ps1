@@ -7,7 +7,15 @@ $ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $docsRoot = Join-Path $projectRoot "docs"
-$docsDir = Join-Path $docsRoot "迭代记录"
+$iterationDirName = -join ([char[]](0x8fed, 0x4ee3, 0x8bb0, 0x5f55))
+$docsDir = Join-Path $docsRoot $iterationDirName
+$dateLabel = -join ([char[]](0x65e5, 0x671f, 0xff1a))
+$goalTitle = -join ([char[]](0x76ee, 0x6807))
+$backgroundTitle = -join ([char[]](0x80cc, 0x666f))
+$contentTitle = -join ([char[]](0x5185, 0x5bb9))
+$changeLogTitle = -join ([char[]](0x53d8, 0x66f4, 0x8bb0, 0x5f55))
+$todoText = -join ([char[]](0x5f85, 0x586b, 0x5199, 0x3002))
+$createdText = -join ([char[]](0x521b, 0x5efa, 0x6587, 0x6863, 0x3002))
 
 if (-not (Test-Path -LiteralPath $docsDir)) {
   New-Item -ItemType Directory -Path $docsDir | Out-Null
@@ -36,23 +44,23 @@ if (Test-Path -LiteralPath $filePath) {
 $content = @"
 # $("{0:D3}" -f $nextNumber) $Title
 
-日期：$date
+${dateLabel}$date
 
-## 目标
+## $goalTitle
 
-待填写。
+$todoText
 
-## 背景
+## $backgroundTitle
 
-待填写。
+$todoText
 
-## 内容
+## $contentTitle
 
-待填写。
+$todoText
 
-## 变更记录
+## $changeLogTitle
 
-- $date：创建文档。
+- ${date}：$createdText
 
 "@
 

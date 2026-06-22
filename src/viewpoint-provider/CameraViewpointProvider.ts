@@ -1,68 +1,56 @@
+import {
+  FaceLandmarker,
+  FilesetResolver,
+  type NormalizedLandmark,
+} from "@mediapipe/tasks-vision";
 import type { Viewpoint, ViewpointListener } from "../domain/viewpoint";
 import { ViewpointEmitter, type ViewpointProvider } from "./ViewpointProvider";
-
-declare global {
-  interface Window {
-    FaceDetector?: new (options?: {
-      fastMode?: boolean;
-      maxDetectedFaces?: number;
-    }) => {
-      detect(source: CanvasImageSource): Promise<
-        Array<{
-          boundingBox: DOMRectReadOnly;
-        }>
-      >;
-    };
-  }
-}
 
 export interface CameraViewpointProviderOptions {
   horizontalRangeMeters: number;
   verticalRangeMeters: number;
   fixedDistanceMeters: number;
-  sampleWidth: number;
-  sampleHeight: number;
+  cameraWidth: number;
+  cameraHeight: number;
+  detectionIntervalMs: number;
+  wasmAssetPath: string;
+  modelAssetPath: string;
 }
 
 const defaultOptions: CameraViewpointProviderOptions = {
   horizontalRangeMeters: 0.3,
   verticalRangeMeters: 0.18,
   fixedDistanceMeters: 0.72,
-  sampleWidth: 160,
-  sampleHeight: 120,
+  cameraWidth: 320,
+  cameraHeight: 240,
+  detectionIntervalMs: 90,
+  wasmAssetPath: "/mediapipe/wasm",
+  modelAssetPath: "/mediapipe/models/face_landmarker.task",
 };
 
+const eyeLandmarkIndexes = [33, 133, 263, 362] as const;
+
 export class CameraViewpointProvider implements ViewpointProvider {
+  // 对外仍然只表现为 ViewpointProvider；MediaPipe、视频流和关键点都封装在对象内部。
   private readonly emitter = new ViewpointEmitter();
   private readonly options: CameraViewpointProviderOptions;
+  // video 不挂到页面上，只作为摄像头帧输入给 MediaPipe。
   private readonly video = document.createElement("video");
-  private readonly canvas = document.createElement("canvas");
-  private readonly context: CanvasRenderingContext2D;
-  private readonly faceDetector = window.FaceDetector
-    ? new window.FaceDetector({ fastMode: true, maxDetectedFaces: 1 })
-    : undefined;
   private stream: MediaStream | undefined;
   private frameHandle = 0;
   private active = false;
-  private latest: Viewpoint = {
-    position: { x: 0, y: 0, z: 0.72 },
-  };
+  // 模型初始化较重，缓存 Promise 可以避免快速切换 provider 时重复加载。
+  private initializing: Promise<void> | undefined;
+  private faceLandmarker: FaceLandmarker | undefined;
+  private lastDetectionMs = 0;
+  // 没检测到人脸时保持上一帧视点，避免画面突然跳回中心。
+  private latest: Viewpoint;
 
   constructor(options: Partial<CameraViewpointProviderOptions> = {}) {
     this.options = { ...defaultOptions, ...options };
     this.latest = {
       position: { x: 0, y: 0, z: this.options.fixedDistanceMeters },
     };
-    this.canvas.width = this.options.sampleWidth;
-    this.canvas.height = this.options.sampleHeight;
-
-    const context = this.canvas.getContext("2d", {
-      willReadFrequently: true,
-    });
-    if (!context) {
-      throw new Error("Camera viewpoint provider cannot create 2D context.");
-    }
-    this.context = context;
 
     this.video.muted = true;
     this.video.playsInline = true;
@@ -73,17 +61,24 @@ export class CameraViewpointProvider implements ViewpointProvider {
       return;
     }
 
+    // 先检查权限和模型，再打开摄像头。失败时 app 层会回退到鼠标 provider。
     await this.ensureCameraPermission();
+    await this.ensureFaceLandmarker();
+
+    // 低分辨率输入足够判断眼部 XY，能明显降低普通电脑的摄像头和推理压力。
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: {
         facingMode: "user",
+        width: { ideal: this.options.cameraWidth },
+        height: { ideal: this.options.cameraHeight },
       },
     });
 
     this.video.srcObject = this.stream;
     await this.video.play();
     this.active = true;
+    this.lastDetectionMs = 0;
     this.tick();
     this.emitter.emit(this.latest);
   }
@@ -115,6 +110,7 @@ export class CameraViewpointProvider implements ViewpointProvider {
       throw new Error("This browser does not support camera capture.");
     }
 
+    // permissions.query 并非所有浏览器都完整支持；不可用时交给 getUserMedia 触发授权流程。
     if (!navigator.permissions?.query) {
       return;
     }
@@ -133,104 +129,102 @@ export class CameraViewpointProvider implements ViewpointProvider {
     }
   }
 
-  private readonly tick = (): void => {
+  private async ensureFaceLandmarker(): Promise<void> {
+    if (this.faceLandmarker) {
+      return;
+    }
+
+    this.initializing ??= this.createFaceLandmarker();
+    await this.initializing;
+  }
+
+  private async createFaceLandmarker(): Promise<void> {
+    // WASM 和模型放在 public/mediapipe/ 下，由 Vite 作为项目静态资源提供。
+    const vision = await FilesetResolver.forVisionTasks(
+      this.options.wasmAssetPath,
+    );
+
+    this.faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: this.options.modelAssetPath,
+        // 第一阶段优先兼容性。GPU 可能更快，但更依赖浏览器和显卡驱动状态。
+        delegate: "CPU",
+      },
+      runningMode: "VIDEO",
+      numFaces: 1,
+      minFaceDetectionConfidence: 0.5,
+      minFacePresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
+      outputFaceBlendshapes: false,
+      outputFacialTransformationMatrixes: false,
+    });
+  }
+
+  private readonly tick = (timeMs = performance.now()): void => {
     if (!this.active) {
       return;
     }
 
-    void this.updateFromCameraFrame();
+    this.updateFromCameraFrame(timeMs);
     this.frameHandle = requestAnimationFrame(this.tick);
   };
 
-  private async updateFromCameraFrame(): Promise<void> {
-    if (this.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+  private updateFromCameraFrame(timeMs: number): void {
+    // requestAnimationFrame 通常是 60 FPS，但人脸检测不需要每帧运行。
+    // 降频检测可以减少 CPU 占用，渲染循环仍然用上一帧 Viewpoint 保持流畅。
+    if (
+      !this.faceLandmarker ||
+      this.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+      timeMs - this.lastDetectionMs < this.options.detectionIntervalMs
+    ) {
       return;
     }
 
-    const center = await this.detectImageCenter();
-    this.latest = this.createViewpoint(center);
+    this.lastDetectionMs = timeMs;
+    const result = this.faceLandmarker.detectForVideo(this.video, timeMs);
+    const face = result.faceLandmarks[0];
+    // 当前只取双眼附近关键点的中心作为观察者 XY，不把非核心的置信度等信息暴露到 Viewpoint。
+    const eyeCenter = face ? this.getEyeCenter(face) : undefined;
+
+    if (!eyeCenter) {
+      return;
+    }
+
+    this.latest = this.createViewpoint(eyeCenter);
     this.emitter.emit(this.latest);
   }
 
-  private async detectImageCenter(): Promise<{
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  }> {
-    if (this.faceDetector) {
-      try {
-        const faces = await this.faceDetector.detect(this.video);
-        const face = faces[0];
-        if (face) {
-          return {
-            x: face.boundingBox.x + face.boundingBox.width / 2,
-            y: face.boundingBox.y + face.boundingBox.height / 2,
-            width: this.video.videoWidth || this.options.sampleWidth,
-            height: this.video.videoHeight || this.options.sampleHeight,
-          };
-        }
-      } catch {
-        // Fall back to luminance centroid when native face detection fails.
-      }
+  private getEyeCenter(
+    landmarks: NormalizedLandmark[],
+  ): { x: number; y: number } | undefined {
+    // 33、133、263、362 是 MediaPipe Face Mesh 中常用的左右眼角附近关键点。
+    // 平均后得到一个稳定的“眼部中心”，比直接用脸框中心更贴近真实视点。
+    const points = eyeLandmarkIndexes
+      .map((index) => landmarks[index])
+      .filter((point): point is NormalizedLandmark => Boolean(point));
+
+    if (points.length === 0) {
+      return undefined;
     }
 
-    return this.detectLuminanceCenter();
-  }
-
-  private detectLuminanceCenter(): {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  } {
-    const { sampleWidth, sampleHeight } = this.options;
-    this.context.drawImage(this.video, 0, 0, sampleWidth, sampleHeight);
-    const data = this.context.getImageData(0, 0, sampleWidth, sampleHeight).data;
-    let weightSum = 0;
-    let xSum = 0;
-    let ySum = 0;
-
-    for (let y = 0; y < sampleHeight; y += 2) {
-      for (let x = 0; x < sampleWidth; x += 2) {
-        const index = (y * sampleWidth + x) * 4;
-        const r = data[index];
-        const g = data[index + 1];
-        const b = data[index + 2];
-        const brightness = (r + g + b) / 3;
-        const weight = Math.max(0, brightness - 36);
-
-        weightSum += weight;
-        xSum += x * weight;
-        ySum += y * weight;
-      }
-    }
-
-    if (weightSum <= 0) {
-      return {
-        x: sampleWidth / 2,
-        y: sampleHeight / 2,
-        width: sampleWidth,
-        height: sampleHeight,
-      };
-    }
+    const sum = points.reduce(
+      (accumulator, point) => ({
+        x: accumulator.x + point.x,
+        y: accumulator.y + point.y,
+      }),
+      { x: 0, y: 0 },
+    );
 
     return {
-      x: xSum / weightSum,
-      y: ySum / weightSum,
-      width: sampleWidth,
-      height: sampleHeight,
+      x: sum.x / points.length,
+      y: sum.y / points.length,
     };
   }
 
-  private createViewpoint(center: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  }): Viewpoint {
-    const normalizedX = (center.x / Math.max(center.width, 1)) * 2 - 1;
-    const normalizedY = (center.y / Math.max(center.height, 1)) * 2 - 1;
+  private createViewpoint(center: { x: number; y: number }): Viewpoint {
+    // MediaPipe 坐标是归一化图像坐标，左上角为 0。这里转换为以屏幕中心为 0 的米制偏移。
+    const normalizedX = center.x * 2 - 1;
+    const normalizedY = center.y * 2 - 1;
 
     return {
       position: {

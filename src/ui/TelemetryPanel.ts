@@ -32,7 +32,7 @@ export class TelemetryPanel {
     resetButton.type = "button";
     resetButton.title = "Reset viewpoint";
     resetButton.setAttribute("aria-label", "Reset viewpoint");
-    resetButton.textContent = "↺";
+    resetButton.textContent = "R";
     resetButton.addEventListener("click", actions.resetViewpoint);
 
     const header = document.createElement("div");
@@ -109,7 +109,10 @@ export class TelemetryPanel {
   }
 }
 
-function createOption(value: ViewpointProviderKind, label: string): HTMLOptionElement {
+function createOption(
+  value: ViewpointProviderKind,
+  label: string,
+): HTMLOptionElement {
   const option = document.createElement("option");
   option.value = value;
   option.textContent = label;
