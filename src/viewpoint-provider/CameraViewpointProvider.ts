@@ -6,20 +6,6 @@ import {
 import type { Viewpoint, ViewpointListener } from "../domain/viewpoint";
 import { ViewpointEmitter, type ViewpointProvider } from "./ViewpointProvider";
 
-type LegacyGetUserMedia = (
-  constraints: MediaStreamConstraints,
-  successCallback: (stream: MediaStream) => void,
-  errorCallback: (error: DOMException) => void,
-) => void;
-
-declare global {
-  interface Navigator {
-    getUserMedia?: LegacyGetUserMedia;
-    webkitGetUserMedia?: LegacyGetUserMedia;
-    mozGetUserMedia?: LegacyGetUserMedia;
-  }
-}
-
 export interface CameraViewpointProviderOptions {
   horizontalRangeMeters: number;
   verticalRangeMeters: number;
@@ -130,24 +116,12 @@ export class CameraViewpointProvider implements ViewpointProvider {
   private ensureCameraApiAvailable(): void {
     if (!window.isSecureContext) {
       throw new Error(
-        `Camera capture is unavailable because this page is not in a secure context. Open http://127.0.0.1:5173 in an external Edge or Chrome window. ${this.createBrowserDiagnostics()}`,
+        "Camera capture requires a secure browser context.",
       );
     }
 
-    if (!navigator.mediaDevices && !this.hasLegacyGetUserMedia()) {
-      throw new Error(
-        `Camera capture API navigator.mediaDevices is unavailable and no legacy getUserMedia API exists. ${this.createBrowserDiagnostics()}`,
-      );
-    }
-
-    if (
-      navigator.mediaDevices &&
-      !navigator.mediaDevices.getUserMedia &&
-      !this.hasLegacyGetUserMedia()
-    ) {
-      throw new Error(
-        `Camera capture API getUserMedia is unavailable. ${this.createBrowserDiagnostics()}`,
-      );
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error("Camera capture API is unavailable in this browser profile.");
     }
   }
 
@@ -159,35 +133,6 @@ export class CameraViewpointProvider implements ViewpointProvider {
     for (const track of stream.getTracks()) {
       track.stop();
     }
-  }
-
-  private createBrowserDiagnostics(): string {
-    const isTopLevelWindow = (() => {
-      try {
-        return window.top === window.self;
-      } catch {
-        return false;
-      }
-    })();
-
-    return [
-      `url=${window.location.href}`,
-      `protocol=${window.location.protocol}`,
-      `secureContext=${String(window.isSecureContext)}`,
-      `topLevelWindow=${String(isTopLevelWindow)}`,
-      `mediaDevices=${String(Boolean(navigator.mediaDevices))}`,
-      `getUserMedia=${String(Boolean(navigator.mediaDevices?.getUserMedia))}`,
-      `legacyGetUserMedia=${String(this.hasLegacyGetUserMedia())}`,
-      `userAgent=${navigator.userAgent}`,
-    ].join(" | ");
-  }
-
-  private hasLegacyGetUserMedia(): boolean {
-    return Boolean(
-      navigator.getUserMedia ||
-        navigator.webkitGetUserMedia ||
-        navigator.mozGetUserMedia,
-    );
   }
 
   private async requestCameraStream(): Promise<MediaStream> {
@@ -202,24 +147,7 @@ export class CameraViewpointProvider implements ViewpointProvider {
       },
     };
 
-    if (navigator.mediaDevices?.getUserMedia) {
-      return navigator.mediaDevices.getUserMedia(constraints);
-    }
-
-    const legacyGetUserMedia =
-      navigator.getUserMedia ||
-      navigator.webkitGetUserMedia ||
-      navigator.mozGetUserMedia;
-
-    if (!legacyGetUserMedia) {
-      throw new Error(
-        `No camera capture API is available. ${this.createBrowserDiagnostics()}`,
-      );
-    }
-
-    return new Promise((resolve, reject) => {
-      legacyGetUserMedia.call(navigator, constraints, resolve, reject);
-    });
+    return navigator.mediaDevices.getUserMedia(constraints);
   }
 
   private async ensureFaceLandmarker(): Promise<void> {
