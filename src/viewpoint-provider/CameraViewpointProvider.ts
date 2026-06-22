@@ -108,19 +108,19 @@ export class CameraViewpointProvider implements ViewpointProvider {
   private async ensureCameraPermission(): Promise<void> {
     if (!window.isSecureContext) {
       throw new Error(
-        "Camera capture is unavailable because this page is not in a secure context. Open http://localhost:5173 in an external Edge or Chrome window instead of file:// or an IDE preview.",
+        `Camera capture is unavailable because this page is not in a secure context. Open http://127.0.0.1:5173 in an external Edge or Chrome window. ${this.createBrowserDiagnostics()}`,
       );
     }
 
     if (!navigator.mediaDevices) {
       throw new Error(
-        "Camera capture API navigator.mediaDevices is unavailable. This usually means the page is running inside an IDE preview/WebView or a restricted browser shell. Open http://localhost:5173 in an external Edge or Chrome window.",
+        `Camera capture API navigator.mediaDevices is unavailable. Open http://127.0.0.1:5173 in an external Edge or Chrome window, then check the diagnostics below. ${this.createBrowserDiagnostics()}`,
       );
     }
 
     if (!navigator.mediaDevices.getUserMedia) {
       throw new Error(
-        "Camera capture API getUserMedia is unavailable. Open http://localhost:5173 in an external Edge or Chrome window and check browser camera permissions.",
+        `Camera capture API getUserMedia is unavailable. Open http://127.0.0.1:5173 in an external Edge or Chrome window and check browser camera permissions. ${this.createBrowserDiagnostics()}`,
       );
     }
 
@@ -141,6 +141,26 @@ export class CameraViewpointProvider implements ViewpointProvider {
         throw error;
       }
     }
+  }
+
+  private createBrowserDiagnostics(): string {
+    const isTopLevelWindow = (() => {
+      try {
+        return window.top === window.self;
+      } catch {
+        return false;
+      }
+    })();
+
+    return [
+      `url=${window.location.href}`,
+      `protocol=${window.location.protocol}`,
+      `secureContext=${String(window.isSecureContext)}`,
+      `topLevelWindow=${String(isTopLevelWindow)}`,
+      `mediaDevices=${String(Boolean(navigator.mediaDevices))}`,
+      `getUserMedia=${String(Boolean(navigator.mediaDevices?.getUserMedia))}`,
+      `userAgent=${navigator.userAgent}`,
+    ].join(" | ");
   }
 
   private async ensureFaceLandmarker(): Promise<void> {
