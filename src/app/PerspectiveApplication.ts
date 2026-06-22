@@ -68,8 +68,6 @@ export class PerspectiveApplication {
       this.cameraProvider.subscribeRuntimeFailure((error) => {
         void this.handleCameraRuntimeFailure(error);
       });
-
-    window.addEventListener("keydown", this.handleKeyDown);
   }
 
   async start(): Promise<void> {
@@ -83,7 +81,6 @@ export class PerspectiveApplication {
     cancelAnimationFrame(this.frameHandle);
     this.unsubscribeViewpoint?.();
     this.unsubscribeCameraRuntimeFailure();
-    window.removeEventListener("keydown", this.handleKeyDown);
     this.activeProvider.stop();
     this.virtual3DScene.dispose();
   }
@@ -160,27 +157,4 @@ export class PerspectiveApplication {
     this.telemetry.update(this.activeViewpoint);
     this.frameHandle = requestAnimationFrame(this.loop);
   };
-
-  private readonly handleKeyDown = (event: KeyboardEvent): void => {
-    if (event.code !== "KeyR" || event.repeat || isEditableTarget(event.target)) {
-      return;
-    }
-
-    event.preventDefault();
-    void this.resetViewpoint();
-  };
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
-    return false;
-  }
-
-  const tagName = target.tagName.toLowerCase();
-  return (
-    target.isContentEditable ||
-    tagName === "input" ||
-    tagName === "select" ||
-    tagName === "textarea"
-  );
 }
